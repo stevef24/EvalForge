@@ -55,6 +55,53 @@ def test_evaluate_trace_runs_all_six_dimensions() -> None:
     assert case.evaluators.task_completion is not None
 
 
+def test_evaluate_trace_completes_all_dimensions_without_findings() -> None:
+    trace = _trace()
+    scenario = _scenario()
+    # Keep only constraints the evaluators can verify deterministically.
+    trace.task.instructions.clear()
+    scenario.task.instructions.clear()
+
+    report = evaluate_trace(trace, scenario)
+
+    assert report.summary.total_cases == report.summary.evaluated_cases == 1
+    case = report.cases[0]
+    assert case.status == "evaluated"
+    for dimension, result in case.evaluators:
+        assert result is not None, dimension
+        assert result.status == "completed", dimension
+        assert result.findings == [], dimension
+
+
+def test_evaluate_trace_preserves_findings_across_dimensions() -> None:
+    trace = _trace()
+    response = trace.final_response
+    assert response is not None and response.data is not None
+    response.text = "It is sunny in Chennai at 30 °C, which is 86 °F."
+    response.data.update(temperature_c=30, temperature_f=86)
+
+    report = evaluate_trace(trace, _scenario())
+
+    assert report.summary.total_cases == report.summary.evaluated_cases == 1
+    case = report.cases[0]
+    assert case.status == "evaluated"
+    assert {
+        dimension: (result.status, sorted(finding.code for finding in result.findings))
+        for dimension, result in case.evaluators
+        if result is not None
+    } == {
+        "tool_selection": ("completed", []),
+        "tool_arguments": ("completed", []),
+        "failure_recovery": ("completed", []),
+        "state_consistency": ("completed", ["response_state_mismatch"]),
+        "instruction_adherence": (
+            "partially_evaluated",
+            ["missing_required_phrase", "unverifiable_freeform_instructions"],
+        ),
+        "task_completion": ("completed", ["missing_required_phrase", "numeric_check_failed"]),
+    }
+
+
 def test_evaluate_cases_preserves_order_and_isolates_validation_errors() -> None:
     valid_trace = _trace()
     valid_scenario = _scenario()
